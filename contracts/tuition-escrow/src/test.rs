@@ -1006,3 +1006,159 @@ fn settleable_rejects_an_oversized_batch() {
     let err = f.escrow.try_settleable(&ids).err().unwrap().unwrap();
     assert_eq!(err, EscrowError::BatchTooLarge);
 }
+
+// ----- rate limiting --------------------------------------------------------
+
+#[test]
+fn initialize_configures_the_default_rate_limit() {
+    let f = setup();
+    assert_eq!(
+        f.escrow.get_rate_limit(),
+        RateLimit {
+            max_grants: DEFAULT_MAX_GRANTS_PER_WINDOW,
+            window_ledgers: DEFAULT_RATE_LIMIT_WINDOW_LEDGERS,
+        }
+    );
+}
+
+#[test]
+fn rate_limit_blocks_excess_grants_before_any_state_change() {
+    let f = setup();
+    f.escrow.set_rate_limit(&2u32, &100u32);
+    assert_eq!(f.create(), 0);
+    assert_eq!(f.create(), 1);
+
+    let next_id = f.escrow.next_grant_id();
+    let escrow_balance = f.token.balance(&f.escrow.address);
+    let sponsor_balance = f.token.balance(&f.sponsor);
+
+    let err = f
+        .escrow
+        .try_create_grant(
+            &f.sponsor,
+            &f.beneficiary,
+            &f.institution,
+            &f.token.address,
+            &TERM_AMOUNT,
+            &TERMS,
+        )
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, EscrowError::RateLimitExceeded);
+
+    // The rejection happens before token movement or storage writes.
+    assert_eq!(f.escrow.next_grant_id(), next_id);
+    assert_eq!(f.token.balance(&f.escrow.address), escrow_balance);
+    assert_eq!(f.token.balance(&f.sponsor), sponsor_balance);
+    assert_eq!(
+        f.escrow.try_get_grant(&next_id).err().unwrap().unwrap(),
+        EscrowError::GrantNotFound
+    );
+}
+
+#[test]
+fn rate_limit_is_tracked_per_sponsor() {
+    let f = setup();
+    f.escrow.set_rate_limit(&1u32, &100u32);
+    assert_eq!(f.create(), 0);
+
+    let other_sponsor = Address::generate(&f.env);
+    token::StellarAssetClient::new(&f.env, &f.token.address).mint(&other_sponsor, &SPONSOR_FUNDING);
+    let other_grant = f.escrow.create_grant(
+        &other_sponsor,
+        &f.beneficiary,
+        &f.institution,
+        &f.token.address,
+        &TERM_AMOUNT,
+        &TERMS,
+    );
+    assert_eq!(other_grant, 1, "another sponsor has its own window");
+}
+
+#[test]
+fn rate_limit_window_resets_after_configured_ledgers() {
+    let f = setup();
+    f.escrow.set_rate_limit(&1u32, &10u32);
+    let start = f.env.ledger().sequence();
+    assert_eq!(f.create(), 0);
+
+    // Still inside the window: one ledger short of reset.
+    f.env.ledger().with_mut(|l| l.sequence_number = start + 9);
+    let err = f
+        .escrow
+        .try_create_grant(
+            &f.sponsor,
+            &f.beneficiary,
+            &f.institution,
+            &f.token.address,
+            &TERM_AMOUNT,
+            &TERMS,
+        )
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, EscrowError::RateLimitExceeded);
+
+    // Window elapsed: the counter resets for the new ledger window.
+    f.env.ledger().with_mut(|l| l.sequence_number = start + 10);
+    assert_eq!(f.create(), 1);
+}
+
+#[test]
+fn admin_can_adjust_the_rate_limit() {
+    let f = setup();
+    f.escrow.set_rate_limit(&1u32, &100u32);
+    assert_eq!(f.create(), 0);
+
+    // Raising the cap lets the same sponsor continue in the same window.
+    f.escrow.set_rate_limit(&2u32, &100u32);
+    assert_eq!(f.create(), 1);
+    assert_eq!(
+        f.escrow.get_rate_limit(),
+        RateLimit {
+            max_grants: 2,
+            window_ledgers: 100,
+        }
+    );
+}
+
+#[test]
+fn set_rate_limit_rejects_a_zero_window() {
+    let f = setup();
+    let err = f
+        .escrow
+        .try_set_rate_limit(&5u32, &0u32)
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, EscrowError::InvalidRateLimit);
+}
+
+#[test]
+fn zero_grant_cap_pauses_creation() {
+    let f = setup();
+    f.escrow.set_rate_limit(&0u32, &100u32);
+    let err = f
+        .escrow
+        .try_create_grant(
+            &f.sponsor,
+            &f.beneficiary,
+            &f.institution,
+            &f.token.address,
+            &TERM_AMOUNT,
+            &TERMS,
+        )
+        .err()
+        .unwrap()
+        .unwrap();
+    assert_eq!(err, EscrowError::RateLimitExceeded);
+}
+
+#[test]
+#[should_panic]
+fn set_rate_limit_requires_the_admin_signature() {
+    let f = setup();
+    f.env.set_auths(&[]);
+    f.escrow.set_rate_limit(&5u32, &100u32);
+}

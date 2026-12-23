@@ -32,6 +32,26 @@ pub enum TermStatus {
     Refunded = 4,
 }
 
+/// Grant-creation rate limit, adjustable by the escrow admin.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RateLimit {
+    /// Most grants one sponsor address may create inside a ledger window.
+    pub max_grants: u32,
+    /// Length of the rate-limit window, in ledgers.
+    pub window_ledgers: u32,
+}
+
+/// Per-sponsor grant-creation counter for the current rate-limit window.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GrantRate {
+    /// Ledger sequence at which the current window opened.
+    pub window_start: u32,
+    /// Grants created by the sponsor inside this window.
+    pub count: u32,
+}
+
 /// Protocol configuration, set once at initialization.
 #[contracttype]
 #[derive(Clone, Debug)]
@@ -91,4 +111,8 @@ pub enum DataKey {
     Grant(u64),
     /// Term record by (grant id, term index).
     Term(u64, u32),
+    /// Grant-creation rate limit configuration.
+    RateLimit,
+    /// Per-sponsor grant counter for the current rate-limit window.
+    GrantRate(Address),
 }

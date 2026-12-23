@@ -73,7 +73,8 @@ Errors: `AlreadyInitialized=1, NotInitialized=2, GrantNotFound=3,
 TermNotFound=4, InstitutionNotVerified=5, InvalidAmount=6, InvalidTermCount=7,
 GrantNotActive=8, TermNotPending=9, TermNotAttested=10, TermNotDisputed=11,
 OutOfOrderTerm=12, DisputeWindowOpen=13, DisputeWindowClosed=14, Overflow=15,
-SettlementInFlight=16, InvalidDisputeWindow=17`
+SettlementInFlight=16, InvalidDisputeWindow=17, BatchTooLarge=18,
+RateLimitExceeded=19, InvalidRateLimit=20`
 
 ### `initialize(admin: Address, registry: Address, dispute_window: u64) -> Result<(), Error>`
 Configure the escrow. `admin` resolves disputes (separate role from the
@@ -83,8 +84,9 @@ non-zero. **Auth:** none (deployment-time).
 ### `create_grant(sponsor, beneficiary, institution, token_id, term_amount: i128, terms_total: u32) -> Result<u64, Error>`
 Creates a grant and pulls `term_amount × terms_total` from the sponsor into
 the contract. Rejects unverified institutions, non-positive amounts, zero
-terms, and overflow. **Auth:** `sponsor`. Emits `grant_created`. Returns the
-grant id.
+terms, overflow, and sponsors who reached the grant-creation rate limit. The
+rate limit is checked before any storage write or token transfer. **Auth:**
+`sponsor`. Emits `grant_created`. Returns the grant id.
 
 ### `attest_term(grant_id: u64, term_index: u32) -> Result<(), Error>`
 The institution attests a completed term. Only the grant's *next* term is
@@ -104,6 +106,12 @@ batch: cancelled grants, unattested or still-disputable terms, unknown ids,
 and institutions suspended after attesting — that last case would otherwise
 trap and revert every other settlement in the same transaction. Rejects a
 batch larger than 20 with `BatchTooLarge`.
+
+### `set_rate_limit(max_grants: u32, window_ledgers: u32) -> Result<(), Error>`
+Sets the grant-creation rate limit: at most `max_grants` grants per sponsor
+address per `window_ledgers` ledgers. `max_grants = 0` pauses creation;
+`window_ledgers = 0` returns `InvalidRateLimit`. Defaults to 20 grants per day
+(17,280 ledgers). **Auth:** escrow admin. Emits `rate_limit_updated`.
 
 ### `dispute_term(grant_id: u64, term_index: u32) -> Result<(), Error>`
 Freezes an attested term before its window closes. **Auth:** the grant's
@@ -133,14 +141,16 @@ the emitted event history. Emits `grant_pruned` once per removed grant.
 - `get_term(grant_id, term_index) -> Result<Term, Error>` — unattested terms
   read as `Pending`
 - `locked_amount(grant_id) -> Result<i128, Error>` — amount still in escrow
-- `get_config() -> Result<Config, Error>` · `next_grant_id() -> u64`
+- `get_terms(grant_id) -> Result<Vec<Term>, Error>` — full ordered term timeline
+- `settleable(grant_ids) -> Result<Vec<u64>, Error>` — pre-filter for `sweep`
+- `get_config() -> Result<Config, Error>` · `get_rate_limit() -> Result<RateLimit, Error>` · `next_grant_id() -> u64`
 
 ## Events
 
 Every state change emits a typed event (`registry_initialized`, `escrow_initialized`, `institution_registered`,
 `grant_created`, `term_attested`, `term_released`, `term_disputed`,
 `dispute_resolved`, `term_refunded`, `grant_cancelled`, `grant_completed`,
-`grant_pruned`,
+`grant_pruned`, `rate_limit_updated`,
 `institution_verified`, `institution_suspended`, `payout_updated`,
 `admin_proposed`, `admin_proposal_cancelled`, `admin_changed`). The indexer decodes these to build the read model; field
 names in events are a public interface for downstream consumers.

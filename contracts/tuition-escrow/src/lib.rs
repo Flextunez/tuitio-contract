@@ -32,13 +32,20 @@ mod registry;
 mod types;
 
 #[cfg(test)]
+extern crate std;
+
+#[cfg(test)]
+mod privilege_test;
+#[cfg(test)]
 mod property_test;
+#[cfg(test)]
+mod storage_layout_test;
 #[cfg(test)]
 mod test;
 
 pub use errors::EscrowError;
 pub use registry::{RegistryClient, RegistryInterface};
-pub use types::{Config, DataKey, Grant, GrantStatus, Term, TermStatus};
+pub use types::{Config, DataKey, Grant, GrantRate, GrantStatus, RateLimit, Term, TermStatus};
 
 use soroban_sdk::{contract, contractimpl, token, Address, Env, Vec};
 
@@ -54,6 +61,10 @@ const ENTRY_TTL_THRESHOLD: u32 = DAY_IN_LEDGERS * 30;
 const ENTRY_TTL_EXTEND: u32 = DAY_IN_LEDGERS * 90;
 /// Maximum grants a single prune call will inspect.
 const MAX_PRUNE: u32 = 20;
+/// Grants one sponsor may create per rate-limit window until the admin changes it.
+const DEFAULT_MAX_GRANTS_PER_WINDOW: u32 = 20;
+/// Default grant-creation rate-limit window, in ledgers (one day).
+const DEFAULT_RATE_LIMIT_WINDOW_LEDGERS: u32 = DAY_IN_LEDGERS;
 
 #[contract]
 pub struct TuitionEscrow;
@@ -87,6 +98,13 @@ impl TuitionEscrow {
             },
         );
         env.storage().instance().set(&DataKey::NextGrantId, &0u64);
+        env.storage().instance().set(
+            &DataKey::RateLimit,
+            &RateLimit {
+                max_grants: DEFAULT_MAX_GRANTS_PER_WINDOW,
+                window_ledgers: DEFAULT_RATE_LIMIT_WINDOW_LEDGERS,
+            },
+        );
         Self::bump_instance(&env);
 
         events::EscrowInitialized {
@@ -104,6 +122,9 @@ impl TuitionEscrow {
     /// Transfers `term_amount * terms_total` from `sponsor` to this contract,
     /// so a grant is fully collateralised from the moment it exists. A sponsor
     /// cannot promise money it does not have.
+    ///
+    /// Enforces the admin-configured grant-creation rate limit before any
+    /// storage write or token transfer, so a rejected call leaves no state.
     ///
     /// Authorises: `sponsor`.
     pub fn create_grant(
@@ -124,6 +145,9 @@ impl TuitionEscrow {
         if terms_total == 0 {
             return Err(EscrowError::InvalidTermCount);
         }
+
+        let now_ledger = env.ledger().sequence();
+        let mut rate = Self::check_rate_limit(&env, &sponsor, now_ledger)?;
 
         let registry_client = RegistryClient::new(&env, &config.registry);
         if !registry_client.is_verified(&institution) {
@@ -160,6 +184,8 @@ impl TuitionEscrow {
         env.storage()
             .instance()
             .set(&DataKey::NextGrantId, &(grant_id + 1));
+        rate.count += 1;
+        Self::put_rate(&env, &sponsor, &rate);
         Self::bump_instance(&env);
 
         events::GrantCreated {
@@ -477,8 +503,45 @@ impl TuitionEscrow {
             pruned += 1;
         }
 
-        Self::bump_instance(&env);
+        // Skip the instance write when the call removed nothing.
+        if pruned > 0 {
+            Self::bump_instance(&env);
+        }
         Ok(pruned)
+    }
+
+    /// Updates the grant-creation rate limit: at most `max_grants` grants per
+    /// sponsor address per `window_ledgers` ledgers. A `max_grants` of zero
+    /// blocks all new grants until the admin raises it again.
+    ///
+    /// Authorises: escrow `admin`.
+    pub fn set_rate_limit(
+        env: Env,
+        max_grants: u32,
+        window_ledgers: u32,
+    ) -> Result<(), EscrowError> {
+        let config = Self::config(&env)?;
+        config.admin.require_auth();
+        if window_ledgers == 0 {
+            return Err(EscrowError::InvalidRateLimit);
+        }
+
+        env.storage().instance().set(
+            &DataKey::RateLimit,
+            &RateLimit {
+                max_grants,
+                window_ledgers,
+            },
+        );
+        Self::bump_instance(&env);
+
+        events::RateLimitUpdated {
+            admin: config.admin,
+            max_grants,
+            window_ledgers,
+        }
+        .publish(&env);
+        Ok(())
     }
 
     // ----- views ------------------------------------------------------------
@@ -573,6 +636,11 @@ impl TuitionEscrow {
         Self::config(&env)
     }
 
+    pub fn get_rate_limit(env: Env) -> Result<RateLimit, EscrowError> {
+        Self::config(&env)?;
+        Ok(Self::rate_limit(&env))
+    }
+
     pub fn next_grant_id(env: Env) -> u64 {
         env.storage()
             .instance()
@@ -605,22 +673,63 @@ impl TuitionEscrow {
         }
     }
 
+    /// Read-only grant load. It deliberately extends no TTL: views and skipped
+    /// batch entries must not write storage. Mutation paths refresh the grant
+    /// entry through `put_grant`.
     fn get_grant_or_err(env: &Env, grant_id: u64) -> Result<Grant, EscrowError> {
         let key = DataKey::Grant(grant_id);
-        let grant: Grant = env
-            .storage()
-            .persistent()
-            .get(&key)
-            .ok_or(EscrowError::GrantNotFound)?;
         env.storage()
             .persistent()
-            .extend_ttl(&key, ENTRY_TTL_THRESHOLD, ENTRY_TTL_EXTEND);
-        Ok(grant)
+            .get(&key)
+            .ok_or(EscrowError::GrantNotFound)
     }
 
     fn put_grant(env: &Env, grant_id: u64, grant: &Grant) {
         let key = DataKey::Grant(grant_id);
         env.storage().persistent().set(&key, grant);
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, ENTRY_TTL_THRESHOLD, ENTRY_TTL_EXTEND);
+    }
+
+    fn rate_limit(env: &Env) -> RateLimit {
+        env.storage()
+            .instance()
+            .get(&DataKey::RateLimit)
+            .unwrap_or(RateLimit {
+                max_grants: DEFAULT_MAX_GRANTS_PER_WINDOW,
+                window_ledgers: DEFAULT_RATE_LIMIT_WINDOW_LEDGERS,
+            })
+    }
+
+    /// Reads the sponsor's counter and returns the state to record if the grant
+    /// is allowed. Raises `RateLimitExceeded` before any write takes place.
+    fn check_rate_limit(
+        env: &Env,
+        sponsor: &Address,
+        now_ledger: u32,
+    ) -> Result<GrantRate, EscrowError> {
+        let limit = Self::rate_limit(env);
+        let key = DataKey::GrantRate(sponsor.clone());
+        let current: Option<GrantRate> = env.storage().persistent().get(&key);
+        let state = match current {
+            Some(state) if now_ledger < state.window_start.saturating_add(limit.window_ledgers) => {
+                state
+            }
+            _ => GrantRate {
+                window_start: now_ledger,
+                count: 0,
+            },
+        };
+        if state.count >= limit.max_grants {
+            return Err(EscrowError::RateLimitExceeded);
+        }
+        Ok(state)
+    }
+
+    fn put_rate(env: &Env, sponsor: &Address, state: &GrantRate) {
+        let key = DataKey::GrantRate(sponsor.clone());
+        env.storage().persistent().set(&key, state);
         env.storage()
             .persistent()
             .extend_ttl(&key, ENTRY_TTL_THRESHOLD, ENTRY_TTL_EXTEND);

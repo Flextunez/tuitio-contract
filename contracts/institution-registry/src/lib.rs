@@ -17,6 +17,11 @@ mod events;
 mod types;
 
 #[cfg(test)]
+extern crate std;
+
+#[cfg(test)]
+mod storage_layout_test;
+#[cfg(test)]
 mod test;
 
 pub use errors::RegistryError;

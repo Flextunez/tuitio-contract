@@ -112,6 +112,16 @@ pub struct GrantPruned {
     pub grant_id: u64,
 }
 
+/// The admin changed the grant-creation rate limit.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RateLimitUpdated {
+    #[topic]
+    pub admin: Address,
+    pub max_grants: u32,
+    pub window_ledgers: u32,
+}
+
 /// The escrow was configured. Records the registry it trusts and the dispute
 /// window it enforces, so both are auditable from the event log alone.
 #[contractevent]
