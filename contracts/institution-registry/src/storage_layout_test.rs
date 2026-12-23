@@ -12,7 +12,7 @@ use std::string::ToString;
 
 const SNAPSHOT: &str = include_str!("../../../storage-snapshots/institution-registry.json");
 const PREVIOUS_SNAPSHOT: &str =
-    include_str!("../../../storage-snapshots/archive/institution-registry-v0.2.0.json");
+    include_str!("../../../storage-snapshots/archive/institution-registry-pre-rate-limit.json");
 
 /// Exhaustive match: a new `DataKey` variant fails to compile until its
 /// storage class, key type and value type are recorded in the snapshot.
@@ -47,6 +47,8 @@ fn canonical_snapshot() -> std::string::String {
         country: SdkString::from_str(&env, "RW"),
         status: InstitutionStatus::Pending,
         registered_at: 0u64,
+        contact_hash: None,
+        contact_channel: None,
     };
     let _admin: &Address = &institution.admin;
     let _payout: &Address = &institution.payout;
@@ -54,6 +56,8 @@ fn canonical_snapshot() -> std::string::String {
     let _country: &SdkString = &institution.country;
     let _status: &InstitutionStatus = &institution.status;
     let _registered: &u64 = &institution.registered_at;
+    let _contact_hash: &Option<SdkString> = &institution.contact_hash;
+    let _contact_channel: &Option<SdkString> = &institution.contact_channel;
 
     let keys = [
         DataKey::Admin,
@@ -83,7 +87,7 @@ fn canonical_snapshot() -> std::string::String {
     let types = [
         (
             "Institution",
-            "{\"kind\":\"struct\",\"fields\":[[\"admin\",\"Address\"],[\"payout\",\"Address\"],[\"name\",\"String\"],[\"country\",\"String\"],[\"status\",\"InstitutionStatus\"],[\"registered_at\",\"u64\"]]}".to_string(),
+            "{\"kind\":\"struct\",\"fields\":[[\"admin\",\"Address\"],[\"payout\",\"Address\"],[\"name\",\"String\"],[\"country\",\"String\"],[\"status\",\"InstitutionStatus\"],[\"registered_at\",\"u64\"],[\"contact_hash\",\"Option<String>\"],[\"contact_channel\",\"Option<String>\"]]}".to_string(),
         ),
         (
             "InstitutionStatus",

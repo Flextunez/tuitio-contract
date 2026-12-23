@@ -25,7 +25,9 @@ mod storage_layout_test;
 mod test;
 
 pub use errors::RegistryError;
-pub use types::{DataKey, Institution, InstitutionStatus, COUNTRY_LEN, MAX_NAME_LEN, MAX_PAGE};
+pub use types::{
+    DataKey, Institution, InstitutionStatus, COUNTRY_LEN, MAX_CONTACT_LEN, MAX_NAME_LEN, MAX_PAGE,
+};
 
 use soroban_sdk::{contract, contractimpl, Address, Env, String, Vec};
 
@@ -92,6 +94,8 @@ impl InstitutionRegistry {
             country: country.clone(),
             status: InstitutionStatus::Pending,
             registered_at: env.ledger().timestamp(),
+            contact_hash: None,
+            contact_channel: None,
         };
         env.storage().persistent().set(&key, &record);
         env.storage()
@@ -178,6 +182,46 @@ impl InstitutionRegistry {
             institution,
             old_payout: old,
             new_payout,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// Sets or clears optional dispute contact metadata for an institution.
+    ///
+    /// Both fields are bounded and stored exactly as supplied — callers should
+    /// pass an already-hashed or encrypted email digest, never plaintext.
+    /// Passing `None` clears the field.
+    ///
+    /// Authorises: the institution's own `admin` address.
+    pub fn update_contact(
+        env: Env,
+        institution: Address,
+        contact_hash: Option<String>,
+        contact_channel: Option<String>,
+    ) -> Result<(), RegistryError> {
+        let mut record = Self::load(&env, &institution)?;
+        record.admin.require_auth();
+
+        if let Some(value) = &contact_hash {
+            if value.is_empty() || value.len() > MAX_CONTACT_LEN {
+                return Err(RegistryError::InvalidMetadata);
+            }
+        }
+        if let Some(value) = &contact_channel {
+            if value.is_empty() || value.len() > MAX_CONTACT_LEN {
+                return Err(RegistryError::InvalidMetadata);
+            }
+        }
+
+        record.contact_hash = contact_hash.clone();
+        record.contact_channel = contact_channel.clone();
+        Self::store(&env, &institution, &record);
+
+        events::InstitutionContactUpdated {
+            institution,
+            contact_hash,
+            contact_channel,
         }
         .publish(&env);
         Ok(())
@@ -296,9 +340,6 @@ impl InstitutionRegistry {
         for position in start..end {
             let key = DataKey::InstitutionAt(position);
             if let Some(address) = env.storage().persistent().get::<_, Address>(&key) {
-                env.storage()
-                    .persistent()
-                    .extend_ttl(&key, ENTRY_TTL_THRESHOLD, ENTRY_TTL_EXTEND);
                 page.push_back(address);
             }
         }
@@ -351,17 +392,14 @@ impl InstitutionRegistry {
             .ok_or(RegistryError::NoPendingAdmin)
     }
 
+    /// Read-only record load. TTL refresh happens only in `store`, so views do
+    /// not write storage on read.
     fn load(env: &Env, institution: &Address) -> Result<Institution, RegistryError> {
         let key = DataKey::Institution(institution.clone());
-        let record: Institution = env
-            .storage()
-            .persistent()
-            .get(&key)
-            .ok_or(RegistryError::InstitutionNotFound)?;
         env.storage()
             .persistent()
-            .extend_ttl(&key, ENTRY_TTL_THRESHOLD, ENTRY_TTL_EXTEND);
-        Ok(record)
+            .get(&key)
+            .ok_or(RegistryError::InstitutionNotFound)
     }
 
     fn store(env: &Env, institution: &Address, record: &Institution) {

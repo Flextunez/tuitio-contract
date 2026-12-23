@@ -40,8 +40,10 @@ pub enum EscrowError {
     InvalidDisputeWindow = 17,
     /// A batch operation received more grant ids than it supports.
     BatchTooLarge = 18,
+    /// An evidence hash was empty or exceeded `MAX_EVIDENCE_HASH_LEN`.
+    InvalidEvidenceHash = 19,
     /// The sponsor reached the grant-creation rate limit for this window.
-    RateLimitExceeded = 19,
+    RateLimitExceeded = 20,
     /// The configured rate-limit window was zero.
-    InvalidRateLimit = 20,
+    InvalidRateLimit = 21,
 }

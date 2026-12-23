@@ -16,7 +16,7 @@ use std::string::ToString;
 
 const SNAPSHOT: &str = include_str!("../../../storage-snapshots/tuition-escrow.json");
 const PREVIOUS_SNAPSHOT: &str =
-    include_str!("../../../storage-snapshots/archive/tuition-escrow-v0.2.0.json");
+    include_str!("../../../storage-snapshots/archive/tuition-escrow-pre-rate-limit.json");
 
 /// Exhaustive match: a new `DataKey` variant fails to compile until its
 /// storage class and value type are recorded here and in the snapshot.
@@ -28,6 +28,7 @@ fn key_info(key: &DataKey) -> (&'static str, &'static str, &'static str, &'stati
         DataKey::Term(_, _) => ("Term", "persistent", "(u64, u32)", "Term"),
         DataKey::RateLimit => ("RateLimit", "instance", "none", "RateLimit"),
         DataKey::GrantRate(_) => ("GrantRate", "persistent", "Address", "GrantRate"),
+        DataKey::BeneficiaryGrants(_) => ("BeneficiaryGrants", "persistent", "Address", "Vec<u64>"),
     }
 }
 
@@ -89,23 +90,32 @@ fn canonical_snapshot() -> std::string::String {
         next_term: 0u32,
         status: GrantStatus::Active,
         created_at: 0u64,
+        total_released: 0i128,
+        total_refunded: 0i128,
+        total_disputed: 0i128,
     };
     let _amount: &i128 = &grant.term_amount;
     let _total: &u32 = &grant.terms_total;
     let _next: &u32 = &grant.next_term;
     let _status: &GrantStatus = &grant.status;
     let _created: &u64 = &grant.created_at;
+    let _released: &i128 = &grant.total_released;
+    let _refunded: &i128 = &grant.total_refunded;
+    let _disputed: &i128 = &grant.total_disputed;
 
     let term = Term {
         status: TermStatus::Pending,
         attested_at: 0u64,
         release_after: 0u64,
+        evidence_hash: None,
     };
     let _term_status: &TermStatus = &term.status;
     let _attested: &u64 = &term.attested_at;
     let _release: &u64 = &term.release_after;
+    let _evidence: &Option<SdkString> = &term.evidence_hash;
 
     let keys = [
+        DataKey::BeneficiaryGrants(address.clone()),
         DataKey::Config,
         DataKey::Grant(0),
         DataKey::GrantRate(address),
@@ -147,7 +157,7 @@ fn canonical_snapshot() -> std::string::String {
         ),
         (
             "Grant",
-            "{\"kind\":\"struct\",\"fields\":[[\"sponsor\",\"Address\"],[\"beneficiary\",\"Address\"],[\"institution\",\"Address\"],[\"token\",\"Address\"],[\"term_amount\",\"i128\"],[\"terms_total\",\"u32\"],[\"next_term\",\"u32\"],[\"status\",\"GrantStatus\"],[\"created_at\",\"u64\"]]}".to_string(),
+            "{\"kind\":\"struct\",\"fields\":[[\"sponsor\",\"Address\"],[\"beneficiary\",\"Address\"],[\"institution\",\"Address\"],[\"token\",\"Address\"],[\"term_amount\",\"i128\"],[\"terms_total\",\"u32\"],[\"next_term\",\"u32\"],[\"status\",\"GrantStatus\"],[\"created_at\",\"u64\"],[\"total_released\",\"i128\"],[\"total_refunded\",\"i128\"],[\"total_disputed\",\"i128\"]]}".to_string(),
         ),
         (
             "GrantRate",
@@ -170,7 +180,7 @@ fn canonical_snapshot() -> std::string::String {
         ),
         (
             "Term",
-            "{\"kind\":\"struct\",\"fields\":[[\"status\",\"TermStatus\"],[\"attested_at\",\"u64\"],[\"release_after\",\"u64\"]]}".to_string(),
+            "{\"kind\":\"struct\",\"fields\":[[\"status\",\"TermStatus\"],[\"attested_at\",\"u64\"],[\"release_after\",\"u64\"],[\"evidence_hash\",\"Option<String>\"]]}".to_string(),
         ),
         (
             "TermStatus",
@@ -208,9 +218,11 @@ fn storage_layout_snapshot_matches_committed_schema() {
 
 #[test]
 fn snapshot_only_extends_the_previous_release() {
-    // Adding keys is backward compatible; removing or changing existing ones
-    // is not. The rate-limit release only adds RateLimit and GrantRate.
+    // Compared with the upstream base schema (with beneficiary indexing,
+    // evidence hashes and lifecycle totals), this release only adds the
+    // RateLimit and GrantRate keys and types.
     for old_key in [
+        "\"name\":\"BeneficiaryGrants\"",
         "\"name\":\"Config\"",
         "\"name\":\"Grant\"",
         "\"name\":\"NextGrantId\"",
@@ -221,6 +233,8 @@ fn snapshot_only_extends_the_previous_release() {
     }
     assert!(SNAPSHOT.contains("\"name\":\"RateLimit\""));
     assert!(SNAPSHOT.contains("\"name\":\"GrantRate\""));
+    assert!(!PREVIOUS_SNAPSHOT.contains("\"name\":\"RateLimit\""));
+    assert!(!PREVIOUS_SNAPSHOT.contains("\"name\":\"GrantRate\""));
 }
 
 /// An instance deployed before the rate-limit schema still reads its existing
@@ -268,6 +282,9 @@ fn legacy_storage_without_rate_state_still_works() {
         next_term: 0,
         status: GrantStatus::Active,
         created_at: 0,
+        total_released: 0,
+        total_refunded: 0,
+        total_disputed: 0,
     };
     env.as_contract(&escrow_id, || {
         env.storage().instance().remove(&DataKey::RateLimit);

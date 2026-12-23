@@ -28,19 +28,26 @@ variants of every stored enum.
 
 1. Make the contract change.
 2. Update the snapshot JSON and run `cargo test` until the snapshot test passes.
-3. Run the compatibility check locally:
+3. Run the compatibility check locally against the upstream base snapshot:
 
    ```bash
    python3 scripts/check_storage_layout.py \
-     storage-snapshots/archive/tuition-escrow-v0.2.0.json \
+     storage-snapshots/archive/tuition-escrow-pre-rate-limit.json \
      storage-snapshots/tuition-escrow.json
+   python3 scripts/check_storage_layout.py \
+     storage-snapshots/archive/institution-registry-pre-rate-limit.json \
+     storage-snapshots/institution-registry.json
    ```
 
 4. If the check reports a breaking change, add a migration path and record it
    in the pull request. If the release changes the schema, copy the released
    snapshot into `storage-snapshots/archive/` with its release tag.
 
-The rate-limit release only adds `RateLimit` (instance) and `GrantRate(Address)`
-(persistent) to `tuition-escrow`. `create_grant` treats a missing `RateLimit`
-key as the default limit, so instances deployed before this change keep
-working without a migration call.
+`archive/*-v0.2.0.json` keeps the released v0.2.0 layout. The
+`archive/*-pre-rate-limit.json` files capture the upstream base schema just
+before this change (including beneficiary indexing, evidence hashes, lifecycle
+totals and institution contacts). Against that base, the rate-limit release
+only adds `RateLimit` (instance) and `GrantRate(Address)` (persistent) to
+`tuition-escrow`. `create_grant` treats a missing `RateLimit` key as the
+default limit, so instances deployed before this change keep working without a
+migration call.

@@ -152,7 +152,7 @@ fn create_grant(w: &World) -> u64 {
 fn unprivileged_callers_cannot_call_escrow_admin_entrypoints() {
     let w = world();
     let grant_id = create_grant(&w);
-    w.escrow.attest_term(&grant_id, &0);
+    w.escrow.attest_term(&grant_id, &0, &None);
     w.escrow.dispute_term(&grant_id, &0);
 
     let rate_before = w.escrow.get_rate_limit();
@@ -339,14 +339,14 @@ fn sequences_of_unprivileged_calls_cannot_reach_admin_operations() {
 
         match prefix {
             "attest" => {
-                w.escrow.attest_term(&grant_id, &0);
+                w.escrow.attest_term(&grant_id, &0, &None);
             }
             "dispute" => {
-                w.escrow.attest_term(&grant_id, &0);
+                w.escrow.attest_term(&grant_id, &0, &None);
                 w.escrow.dispute_term(&grant_id, &0);
             }
             "release" => {
-                w.escrow.attest_term(&grant_id, &0);
+                w.escrow.attest_term(&grant_id, &0, &None);
                 w.env.ledger().with_mut(|l| l.timestamp += WINDOW + 1);
                 w.escrow.release_term(&grant_id, &0);
             }
@@ -354,7 +354,7 @@ fn sequences_of_unprivileged_calls_cannot_reach_admin_operations() {
                 w.escrow.cancel_grant(&grant_id);
             }
             "sweep" => {
-                w.escrow.attest_term(&grant_id, &0);
+                w.escrow.attest_term(&grant_id, &0, &None);
                 w.env.ledger().with_mut(|l| l.timestamp += WINDOW + 1);
                 w.escrow.sweep(&vec![&w.env, grant_id]);
             }
@@ -416,7 +416,7 @@ fn sequences_of_unprivileged_calls_cannot_reach_admin_operations() {
 fn admin_powers_still_work_after_failed_escalation() {
     let w = world();
     let grant_id = create_grant(&w);
-    w.escrow.attest_term(&grant_id, &0);
+    w.escrow.attest_term(&grant_id, &0, &None);
     w.escrow.dispute_term(&grant_id, &0);
 
     let stranger = Address::generate(&w.env);
