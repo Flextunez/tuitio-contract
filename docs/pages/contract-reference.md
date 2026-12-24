@@ -1,5 +1,9 @@
 # Smart contract reference
 
+> This page is a hand-written overview. The generated reference, built from the
+> contract spec embedded in each WASM artifact, is in
+> [Generated API reference](api-reference.md).
+
 Both contracts are deployed on Stellar testnet. Errors are `contracterror`
 enums; values below are the on-chain codes.
 
@@ -29,7 +33,9 @@ Emits `institution_suspended`.
 
 ### `update_payout(institution: Address, new_payout: Address) -> Result<(), Error>`
 Rotate the address that receives tuition. **Auth:** the institution's own
-admin address. Emits `payout_updated`.
+admin address. Emits `payout_updated` (topic `institution`, data fields
+`old_payout` and `new_payout`) when the payout address changes; passing the
+current payout address is a no-op and emits no event.
 
 ### `update_contact(institution: Address, contact_hash: Option<String>, contact_channel: Option<String>) -> Result<(), Error>`
 Set or clear optional dispute contact metadata. `contact_hash` carries an

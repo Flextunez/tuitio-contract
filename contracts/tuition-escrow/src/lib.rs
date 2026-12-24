@@ -35,6 +35,9 @@ mod types;
 extern crate std;
 
 #[cfg(test)]
+mod negative_test;
+
+#[cfg(test)]
 mod privilege_test;
 #[cfg(test)]
 mod property_test;
@@ -57,8 +60,10 @@ const INSTANCE_TTL_THRESHOLD: u32 = DAY_IN_LEDGERS * 30;
 const INSTANCE_TTL_EXTEND: u32 = DAY_IN_LEDGERS * 60;
 /// Most grants a single `sweep` will settle. Each one costs a grant read, a
 /// term read, a cross-contract call and a token transfer, so the cap keeps a
-/// batch inside the ledger's resource budget.
-const MAX_SWEEP: u32 = 20;
+/// batch inside the ledger's resource budget. A terminal term also emits
+/// `grant_completed`, `grant_lifecycle_complete` and `term_released`, so 20
+/// final-term settlements would exceed the 16 KiB contract-event limit.
+const MAX_SWEEP: u32 = 19;
 /// Grants outlive the instance bump cadence; a multi-year degree is in scope.
 const ENTRY_TTL_THRESHOLD: u32 = DAY_IN_LEDGERS * 30;
 const ENTRY_TTL_EXTEND: u32 = DAY_IN_LEDGERS * 90;
